@@ -1,4 +1,5 @@
 """Pick a destination on the device: search, the places you drive to most, the last ones, and the Mapbox token."""
+import itertools
 import threading
 import time
 from collections.abc import Callable
@@ -187,7 +188,7 @@ class NavigationLayoutMici(NavScroller):
     token = self._params.get("MapboxToken")
     if self._naming or not token or not _online():
       return
-    unnamed = [p for p in sum(self._places(), []) if not p.name]
+    unnamed = [p for p in itertools.chain.from_iterable(self._places()) if not p.name]
     if not unnamed:
       return
     self._naming = True
