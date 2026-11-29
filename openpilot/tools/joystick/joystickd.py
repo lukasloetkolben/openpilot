@@ -69,7 +69,7 @@ def joystickd_thread():
 
     lp = sm['vehicleParameters']
     steer_angle_without_offset = math.radians(sm['carState'].steeringAngleDeg - lp.angleOffsetDeg)
-    controlsState.curvature = -VM.calc_curvature(steer_angle_without_offset, sm['carState'].vEgo, lp.roll)
+    controlsState.curvature = -VM.calc_curvature_nonlinear(steer_angle_without_offset, sm['carState'].vEgo, lp.roll)
 
     pm.send('controlsState', cs_msg)
 

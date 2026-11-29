@@ -21,7 +21,8 @@ class LatControlAngle(LatControl):
       angle_steers_des = float(CS.steeringAngleDeg)
     else:
       angle_log.active = True
-      angle_steers_des = math.degrees(VM.get_steer_from_curvature(-desired_curvature, CS.vEgo, params.roll))
+      # nonlinear wheel angle geometry (tan), inverse of controlsd's measured curvature (calc_curvature_nonlinear)
+      angle_steers_des = math.degrees(VM.get_steer_from_curvature_nonlinear(-desired_curvature, CS.vEgo, params.roll))
       angle_steers_des += params.angleOffsetDeg
 
     if self.use_steer_limited_by_safety:
