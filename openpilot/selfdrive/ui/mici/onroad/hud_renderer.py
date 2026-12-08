@@ -25,6 +25,10 @@ WHEEL_SIZE = 52
 WHEEL_WHITE = rl.Color(255, 255, 255, 255)
 WHEEL_GREEN = rl.Color(0, 255, 64, 255)
 WHEEL_ORANGE = rl.Color(255, 115, 0, 255)
+WHEEL_BLUE = rl.Color(0x4d, 0x9d, 0xff, 255)  # Rivian steering on its cooperative torque fallback
+
+# UI frames of zero CAN torque before Rivian counts as steering on angle again, avoids flicker on torque zero crossings
+ZERO_TORQUE_HOLD = 10
 
 
 @dataclass(frozen=True)
@@ -117,6 +121,9 @@ class HudRenderer(Widget):
     self._status = StatusFade(0.1)
     self._wheel_critical_filter = FirstOrderFilter(0, 0.1, 1 / gui_app.target_fps)
     self._wheel_angle_filter = FirstOrderFilter(0, 0.1, 1 / gui_app.target_fps)
+    self._wheel_torque_filter = FirstOrderFilter(0, 0.1, 1 / gui_app.target_fps)
+    self._zero_torque_frames = ZERO_TORQUE_HOLD
+    self._torque_steering = False
 
     self._set_speed_alpha_filter = FirstOrderFilter(0.0, 0.1, 1 / gui_app.target_fps)
     self._set_speed_alpha = 0.0
@@ -141,6 +148,7 @@ class HudRenderer(Widget):
   def _update_state(self) -> None:
     """Update HUD state based on car state and controls state."""
     sm = ui_state.sm
+    self._update_torque_steering()
     personality = str(sm['selfdriveState'].personality) if ui_state.received_since_started("selfdriveState") else ''
     if self._personality and personality != self._personality:
       self._set_speed_changed_time = rl.get_time()
@@ -173,6 +181,21 @@ class HudRenderer(Widget):
     v_ego = v_ego_cluster if self.v_ego_cluster_seen else car_state.vEgo
     speed_conversion = CV.MS_TO_KPH if ui_state.is_metric else CV.MS_TO_MPH
     self.speed = max(0.0, v_ego * speed_conversion)
+
+  def _update_torque_steering(self) -> None:
+    # Rivian steers on angle and falls back to torque while the driver steers, it sends no CAN torque on angle
+    sm = ui_state.sm
+    CP = ui_state.CP
+    if CP is None or CP.brand != "rivian" or not ui_state.received_since_started("carControl") or not sm['carControl'].latActive:
+      self._zero_torque_frames = ZERO_TORQUE_HOLD
+      self._torque_steering = False
+      return
+
+    if sm['carOutput'].actuatorsOutput.torqueOutputCan == 0:
+      self._zero_torque_frames = min(self._zero_torque_frames + 1, ZERO_TORQUE_HOLD)
+    else:
+      self._zero_torque_frames = 0
+    self._torque_steering = self._zero_torque_frames < ZERO_TORQUE_HOLD
 
   def _render(self, rect: rl.Rectangle) -> None:
     """Render HUD elements to the screen."""
@@ -216,7 +239,11 @@ class HudRenderer(Widget):
   def _draw_steering_wheel(self, rect: rl.Rectangle) -> None:
     engaged = self._status.weight(UIStatus.ENGAGED)
     critical = self._wheel_critical_filter.update(self._show_wheel_critical) * engaged
-    status_color = self._status.color({UIStatus.ENGAGED: WHEEL_GREEN, UIStatus.OVERRIDE: WHEEL_WHITE, UIStatus.DISENGAGED: WHEEL_WHITE})
+    # blue while Rivian steers on torque, also while the driver overrides since that is what puts it on torque
+    torque = self._wheel_torque_filter.update(self._torque_steering)
+    status_color = self._status.color({UIStatus.ENGAGED: lerp_color(WHEEL_GREEN, WHEEL_BLUE, torque),
+                                       UIStatus.OVERRIDE: lerp_color(WHEEL_WHITE, WHEEL_BLUE, torque),
+                                       UIStatus.DISENGAGED: WHEEL_WHITE})
     wheel_color = lerp_color(status_color, WHEEL_ORANGE, critical)
     wheel_txt = self._txt_wheel
 
