@@ -30,6 +30,8 @@ from openpilot.system.hardware.chestnut.monitoring import chestnut_state_thread
 from openpilot.system.hardware.chestnut.status import ChestnutStatus
 from openpilot.common.version import terms_version, training_version
 from openpilot.system.athena.registration import UNREGISTERED_DONGLE_ID
+from openpilot.selfdrive.modeld import tuned_model
+from openpilot.selfdrive.modeld.helpers import chestnut_present
 
 ThermalStatus = log.DeviceState.ThermalStatus
 NetworkType = log.DeviceState.NetworkType
@@ -38,6 +40,10 @@ TEMP_TAU = 5.   # 5s time constant
 DISCONNECT_TIMEOUT = 5.  # wait 5 seconds before going offroad after disconnect so you get an alert
 PANDA_STATES_TIMEOUT = round(1000 / SERVICE_LIST['pandaStates'].frequency * 1.5)  # 1.5x the expected pandaState frequency
 ONROAD_CYCLE_TIME = 1  # seconds to wait offroad after requesting an onroad cycle
+# a pending tuned model: how long after ignition to wait for the Chestnut (powered with the car), and once it is there,
+# for tuned_model to start compiling, before driving on the small model instead
+TUNED_CHESTNUT_WAIT = 30.
+TUNED_COMPILE_START_WAIT = 5.
 
 class Chestnut:
   # flash before going onroad, modeld ignores chestnut until the product string matches
@@ -217,6 +223,8 @@ def hardware_thread(end_event, hw_queue) -> None:
   started_ts: float | None = None
   started_seen = False
   startup_blocked_ts: float | None = None
+  ignition_ts: float | None = None
+  chestnut_seen_ts: float | None = None
   thermal_status = ThermalStatus.ok
 
   last_hw_state = HardwareState(
@@ -365,6 +373,24 @@ def hardware_thread(end_event, hw_queue) -> None:
     startup_conditions["device_temp_engageable"] = thermal_status < ThermalStatus.overheated
 
     startup_conditions["not_flashing_chestnut"] = not chestnut.flashing
+
+    # a new tuned model compiles on the Chestnut (tuned_model.py, ~7 min): stay offroad until it is installed, so the drive
+    # starts on it and not on the small model. Only holds the start, never ends a drive.
+    now = time.monotonic()
+    tuned_compiling = params.get_bool("TunedModelCompiling")
+    tuned_waiting = False
+    if onroad_conditions["ignition"] and started_ts is None and tuned_model.pending():
+      ignition_ts = ignition_ts or now
+      if chestnut_seen_ts is None and chestnut_present():
+        chestnut_seen_ts = now
+      tuned_waiting = (now - ignition_ts < TUNED_CHESTNUT_WAIT and
+                       (chestnut_seen_ts is None or now - chestnut_seen_ts < TUNED_COMPILE_START_WAIT))
+    elif not onroad_conditions["ignition"]:
+      ignition_ts = chestnut_seen_ts = None
+    startup_conditions["tuned_model_ready"] = not (tuned_compiling or tuned_waiting)
+    tuned_text = ("Compiling the new driving model on the Chestnut (about 7 minutes). openpilot starts when it is done." if tuned_compiling else
+                  "New driving model: waiting for the Chestnut to compile it." if tuned_waiting else None)
+    set_offroad_alert_if_changed("Offroad_TunedModelCompiling", tuned_text is not None and started_ts is None, tuned_text)
 
     # if the temperature enters the danger zone, go offroad to cool down
     onroad_conditions["device_temp_good"] = thermal_status < ThermalStatus.critical

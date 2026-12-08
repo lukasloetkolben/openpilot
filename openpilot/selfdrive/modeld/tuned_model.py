@@ -27,6 +27,7 @@ TUNED_CFG = TUNED_DIR / "tuned.json"
 BIG_PKL = modeld_pkl_path(chestnut=True)
 INFO = BIG_PKL.with_name(BIG_PKL.name + ".info")  # "<onnx sha256> <pkl size>" of the installed tuned model
 COMPILE_ENV = {"DEV": "USB+AMD:LLVM", "GMMU": "0", "AM_POWER_LIMIT": "100"}  # as modeld runs it
+COMPILE_TIMEOUT = 30 * 60  # s; hardwared holds the car offroad while compiling, a hung compile must not do that forever
 
 
 def _expected_sha() -> str | None:
@@ -70,7 +71,11 @@ def compile_tuned() -> bool:
   env = os.environ | COMPILE_ENV | {"PYTHONPATH": f"{BASEDIR}:{BASEDIR / 'tinygrad_repo'}"}
   cmd = [sys.executable, str(BASEDIR / "tinygrad_repo/examples/openpilot/compile_onnx.py"), str(TUNED_ONNX), str(out),
          "--out-of-band", "--benchmark-runs", "3"]
-  proc = subprocess.run(cmd, env=env, cwd=BASEDIR, capture_output=True, text=True, check=False)
+  try:
+    proc = subprocess.run(cmd, env=env, cwd=BASEDIR, capture_output=True, text=True, check=False, timeout=COMPILE_TIMEOUT)
+  except subprocess.TimeoutExpired:
+    cloudlog.error(f"tuned model: compile timed out after {COMPILE_TIMEOUT} s")
+    return False
   if proc.returncode != 0:
     cloudlog.error(f"tuned model: compile failed ({proc.returncode}): {(proc.stdout + proc.stderr)[-2000:]}")
     return False
@@ -93,12 +98,15 @@ def main():
   while True:
     if pending() and chestnut_present() and failures < 3:
       params.put_bool("TunedModelCompiling", True)
-      ok = compile_tuned()
-      params.put_bool("TunedModelCompiling", False)
+      try:
+        ok = compile_tuned()
+      finally:
+        params.put_bool("TunedModelCompiling", False)
       failures = 0 if ok else failures + 1
       if ok and not params.get_bool("IsOffroad") and not params.get_bool("IsEngaged"):
         params.put_bool("OnroadCycleRequested", True)  # modeld picks up the big model now, not on the next drive
-    time.sleep(10)
+    # while a model is pending, look often: hardwared waits only a few seconds for the compile to start
+    time.sleep(1 if pending() else 10)
 
 
 if __name__ == "__main__":

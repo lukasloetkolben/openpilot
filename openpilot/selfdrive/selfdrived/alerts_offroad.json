@@ -20,6 +20,10 @@
     "text": "Chestnut detected! Switch to the nightly-chestnut branch to use chestnut-class models.",
     "severity": -1
   },
+  "Offroad_TunedModelCompiling": {
+    "text": "%1",
+    "severity": 0
+  },
   "Offroad_ChestnutModelError": {
     "text": "Chestnut model error. Restart the car to retry.",
     "severity": 0
