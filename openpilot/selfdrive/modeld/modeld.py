@@ -249,6 +249,8 @@ def main(demo=False):
 
   # a cable is a chestnut on its way, unless a USB host is on it
   # while the tuned model waits to be compiled, the compiler has the Chestnut and modeld runs the small model
+  # asked before the big pkl is loaded: the branch's tuned model may be swapped in while this starts
+  TUNED = tuned_model.installed()
   CHESTNUT = chestnut_compiled() and not tuned_model.pending() and (chestnut_present() or (cable_connected() and not usb_host_connected()))
   if CHESTNUT:
     from tinygrad.runtime.ops_amd import AMDDevice
@@ -355,10 +357,10 @@ def main(demo=False):
 
   DH = DesireHelper()
   # only the fine-tuned big model was trained on turn intent; stock models never saw turnLeft/turnRight
-  NI = NavIntent() if CHESTNUT and tuned_model.installed() else None
+  NI = NavIntent() if CHESTNUT and TUNED else None
   cloudlog.warning(f"nav intent: {'on' if NI is not None else 'off'}")
   # a tuned big model may be trained on a wider wide crop (run4: 80 deg); stock and small models stay at 59 deg
-  wide_fl = tuned_model.wide_focal() if CHESTNUT else sbigmodel_fl
+  wide_fl = tuned_model.wide_focal() if CHESTNUT and TUNED else sbigmodel_fl
   cloudlog.warning(f"wide model focal: {wide_fl}")
 
   while True:

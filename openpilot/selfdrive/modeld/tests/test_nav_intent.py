@@ -1,6 +1,10 @@
+import hashlib
+import json
+import subprocess
 from types import SimpleNamespace as NS
 
 import numpy as np
+import pytest
 
 from openpilot.selfdrive.modeld import nav_intent
 from openpilot.selfdrive.modeld.nav_intent import NONE, TURN_LEFT, TURN_RIGHT, NavIntent, Pulser, from_blinker, from_maneuver, from_route
@@ -137,3 +141,81 @@ class TestTunedModelState:
     assert tm.pending()
     info.write_text("old 11\n")  # a new tuned onnx was dropped in
     assert tm.pending()
+
+
+class TestBundledModel:
+  PKL = b"compiled tuned model " * 1000
+
+  def setup(self, tmp_path, monkeypatch, tinygrad="abc"):
+    from openpilot.selfdrive.modeld import tuned_model as tm
+    src = tmp_path / "release.pkl"
+    src.write_bytes(self.PKL)
+    for name in ("TUNED_ONNX", "TUNED_SHA", "TUNED_CFG"):
+      monkeypatch.setattr(tm, name, tmp_path / "opft" / getattr(tm, name).name)
+    monkeypatch.setattr(tm, "TUNED_DIR", tmp_path / "opft")
+    monkeypatch.setattr(tm, "BIG_PKL", tmp_path / "big.pkl")
+    monkeypatch.setattr(tm, "INFO", tmp_path / "big.pkl.info")
+    monkeypatch.setattr(tm, "BUNDLED", tmp_path / "tuned_model.json")
+    monkeypatch.setattr(tm, "_tinygrad_commit", lambda: "abc")
+    monkeypatch.setattr(tm.HARDWARE, "get_network_type", lambda: tm.log.DeviceState.NetworkType.wifi)
+    tm.BIG_PKL.write_bytes(b"stock")
+    self.manifest = {"name": "t", "url": src.as_uri(), "sha256": hashlib.sha256(self.PKL).hexdigest(), "size": len(self.PKL),
+                     "tinygrad": tinygrad, "wide_focal": 305.0}
+    tm.BUNDLED.write_text(json.dumps(self.manifest))
+    return tm, src
+
+  def test_downloads_then_installs_offroad(self, tmp_path, monkeypatch):
+    tm, src = self.setup(tmp_path, monkeypatch)
+    assert tm.bundled_pending() and not tm.pending() and not tm.installed()
+    assert tm.install_bundled(lambda: False) == "waiting for the car to be off"
+    assert tm.BIG_PKL.read_bytes() == b"stock" and not tm.installed()
+    src.unlink()  # the download is kept
+    assert tm.install_bundled(lambda: True) == "installed"
+    assert tm.BIG_PKL.read_bytes() == self.PKL and tm.installed() and not tm.bundled_pending()
+    assert tm.wide_focal() == 305.0
+    # an update puts the stock pkl back: swapped in again without the network
+    tm.BIG_PKL.write_bytes(b"stock")
+    tm.INFO.unlink()
+    monkeypatch.setattr(tm.HARDWARE, "get_network_type", lambda: tm.log.DeviceState.NetworkType.none)
+    assert tm.bundled_pending() and tm.install_bundled(lambda: True) == "installed" and tm.installed()
+
+  def test_waits_for_unmetered_network(self, tmp_path, monkeypatch):
+    tm, _ = self.setup(tmp_path, monkeypatch)
+    monkeypatch.setattr(tm.HARDWARE, "get_network_type", lambda: tm.log.DeviceState.NetworkType.cell4G)
+    monkeypatch.setattr(tm.HARDWARE, "get_network_metered", lambda network: True)
+    assert tm.install_bundled(lambda: True) == "waiting for Wi-Fi" and not tm.installed()
+
+  def test_wrong_checksum_is_not_installed(self, tmp_path, monkeypatch):
+    tm, src = self.setup(tmp_path, monkeypatch)
+    src.write_bytes(self.PKL[:-1] + b"x")
+    with pytest.raises(ValueError):
+      tm.install_bundled(lambda: True)
+    assert tm.BIG_PKL.read_bytes() == b"stock" and not tm.installed() and not list(tm.TUNED_DIR.glob("bundled_*"))
+
+  def test_resumes_a_partial_download(self, tmp_path, monkeypatch):
+    tm, _ = self.setup(tmp_path, monkeypatch)
+    tm.TUNED_DIR.mkdir()
+    (tm.TUNED_DIR / f"bundled_{self.manifest['sha256'][:16]}.pkl.part").write_bytes(self.PKL[:100])
+    (tm.TUNED_DIR / "bundled_0123456789abcdef.pkl").write_bytes(b"an earlier model")
+    assert tm.install_bundled(lambda: True) == "installed" and tm.BIG_PKL.read_bytes() == self.PKL
+    assert [f.name for f in tm.TUNED_DIR.glob("bundled_*")] == [f"bundled_{self.manifest['sha256'][:16]}.pkl"]
+
+  def test_other_tinygrad_or_dropped_onnx_wins(self, tmp_path, monkeypatch):
+    tm, _ = self.setup(tmp_path, monkeypatch, tinygrad="other")
+    assert not tm.bundled_pending() and not tm.installed() and tm.wide_focal() == tm.sbigmodel_fl
+    tm, _ = self.setup(tmp_path, monkeypatch)
+    tm.TUNED_DIR.mkdir(exist_ok=True)
+    tm.TUNED_ONNX.write_bytes(b"onnx")
+    tm.TUNED_SHA.write_text("abc  tuned.onnx\n")
+    assert tm.pending() and not tm.bundled_pending()
+
+  def test_branch_model_is_for_this_tinygrad(self):
+    # a tinygrad bump needs the model compiled again (tools/publish_tuned_model.py), else nobody gets it
+    from openpilot.selfdrive.modeld import tuned_model as tm
+    if not tm.BUNDLED.is_file():
+      pytest.skip("the branch has no compiled model")
+    try:
+      commit = subprocess.run(["git", "rev-parse", "HEAD:tinygrad_repo"], cwd=tm.BASEDIR, capture_output=True, text=True, check=True).stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+      pytest.skip("not a git checkout")
+    assert json.loads(tm.BUNDLED.read_text())["tinygrad"] == commit

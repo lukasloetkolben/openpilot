@@ -389,7 +389,8 @@ def hardware_thread(end_event, hw_queue) -> None:
       ignition_ts = chestnut_seen_ts = None
     startup_conditions["tuned_model_ready"] = not (tuned_compiling or tuned_waiting)
     tuned_text = ("Compiling the new driving model on the Chestnut (about 7 minutes). openpilot starts when it is done." if tuned_compiling else
-                  "New driving model: waiting for the Chestnut to compile it." if tuned_waiting else None)
+                  "New driving model: waiting for the Chestnut to compile it." if tuned_waiting else
+                  params.get("TunedModelStatus") or None)  # the branch's model downloading, never holds the start
     set_offroad_alert_if_changed("Offroad_TunedModelCompiling", tuned_text is not None and started_ts is None, tuned_text)
 
     # if the temperature enters the danger zone, go offroad to cool down
