@@ -1,7 +1,8 @@
 """Turn intent for the fine-tuned big model, sent through the desire input's turnLeft/turnRight slots.
 
-Same mapping as training (openpilot-finetune opft/intent.py): navd's next maneuver within INTENT_DIST, or the blinker
-at junction speeds when no route is active. The model only sees desire as a pulse and remembers it for 6.6 s
+Same mapping as training (openpilot-finetune opft/intent.py): the blinker at junction speeds, as on the driver's own
+drives in training, else navd's next maneuver within INTENT_DIST. The blinker wins over the route: it is what the
+driver is about to do, also where the route has no turn or another one. The model only sees desire as a pulse and remembers it for 6.6 s
 (state_desire_q), so while an intent is active the pulse is re-sent every REPULSE_S.
 """
 import numpy as np
@@ -69,8 +70,7 @@ class NavIntent:
 
   def update(self, nav, nav_age: float | None, car_state, v_ego: float, lane_change_active: bool) -> np.ndarray:
     """nav: navInstruction, nav_age: seconds since it was received (None if never)"""
-    if nav_age is not None and nav_age < NAV_TIMEOUT and len(nav.allManeuvers):
+    self.desire = from_blinker(car_state.leftBlinker, car_state.rightBlinker, v_ego, lane_change_active)
+    if self.desire == NONE and nav_age is not None and nav_age < NAV_TIMEOUT and len(nav.allManeuvers):
       self.desire = from_route(nav.allManeuvers, v_ego * nav_age)
-    else:
-      self.desire = from_blinker(car_state.leftBlinker, car_state.rightBlinker, v_ego, lane_change_active)
     return self.pulser(self.desire)

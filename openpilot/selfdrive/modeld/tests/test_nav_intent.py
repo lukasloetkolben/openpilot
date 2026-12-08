@@ -84,10 +84,26 @@ class TestPulser:
 class TestNavIntent:
   car = NS(leftBlinker=False, rightBlinker=True)
 
-  def test_route_wins_over_blinker(self):
+  def test_blinker_wins_over_route(self):
+    nav = NS(allManeuvers=[maneuver(30, modifier="left")])
+    assert NavIntent().update(nav, 0.5, self.car, 5.0, False)[TURN_RIGHT] == 1
+    # also where the route has no turn ahead
+    assert NavIntent().update(NS(allManeuvers=[maneuver(500)]), 0.5, self.car, 5.0, False)[TURN_RIGHT] == 1
+
+  def test_route_without_turn_blinker(self):
+    # no blinker, one above junction speed (a lane change) or during a lane change: the route's turn
+    nav = NS(allManeuvers=[maneuver(30, modifier="left")])
+    off = NS(leftBlinker=False, rightBlinker=False)
+    assert NavIntent().update(nav, 0.5, off, 5.0, False)[TURN_LEFT] == 1
+    assert NavIntent().update(nav, 0.5, self.car, nav_intent.BLINKER_MAX_SPEED + 1, False)[TURN_LEFT] == 1
+    assert NavIntent().update(nav, 0.5, self.car, 5.0, True)[TURN_LEFT] == 1
+
+  def test_blinker_then_route(self):
+    # the blinker cancels in the turn, the route's next turn the other way pulses at once
     ni = NavIntent()
     nav = NS(allManeuvers=[maneuver(30, modifier="left")])
-    assert ni.update(nav, 0.5, self.car, 5.0, False)[TURN_LEFT] == 1
+    assert ni.update(nav, 0.5, self.car, 5.0, False)[TURN_RIGHT] == 1
+    assert ni.update(nav, 0.5, NS(leftBlinker=False, rightBlinker=False), 5.0, False)[TURN_LEFT] == 1
 
   def test_stale_route_falls_back_to_blinker(self):
     ni = NavIntent()
