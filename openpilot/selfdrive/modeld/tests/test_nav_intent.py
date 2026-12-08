@@ -209,6 +209,12 @@ class TestBundledModel:
     tm.TUNED_SHA.write_text("abc  tuned.onnx\n")
     assert tm.pending() and not tm.bundled_pending()
 
+  def test_install_by_hand_before_the_first_build(self, tmp_path, monkeypatch):
+    tm, _ = self.setup(tmp_path, monkeypatch)
+    monkeypatch.setattr(tm, "Params", None)  # libparams_c is built at the first start
+    assert tm.install_now() == 0
+    assert tm.BIG_PKL.read_bytes() == self.PKL and tm.installed()
+
   def test_branch_model_is_for_this_tinygrad(self):
     # a tinygrad bump needs the model compiled again (tools/publish_tuned_model.py), else nobody gets it
     from openpilot.selfdrive.modeld import tuned_model as tm

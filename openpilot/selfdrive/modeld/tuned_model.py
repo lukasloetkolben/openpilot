@@ -24,7 +24,10 @@ from pathlib import Path
 
 from openpilot.cereal import log
 from openpilot.common.hardware import HARDWARE
-from openpilot.common.params import Params
+try:
+  from openpilot.common.params import Params
+except OSError:   # its library is not built yet (before the first start after an install or a branch switch)
+  Params = None
 from openpilot.common.swaglog import cloudlog
 from openpilot.common.transformations.model import sbigmodel_fl
 from openpilot.selfdrive.modeld.helpers import chestnut_present, modeld_pkl_path
@@ -276,9 +279,14 @@ def install_now() -> int:
     if (pct := 100 * done // size) != shown:
       shown = pct
       print(f"\rdownloading {pct} % of {size / 1e6:.0f} MB", end="", flush=True)
-  params = Params()
+  if Params is None:   # nothing of openpilot runs then, so the car is not being driven by it
+    print("openpilot is not built yet: fetching the model now, reboot afterwards so the comma builds and uses it")
+
+  def offroad() -> bool:
+    return Params is None or Params().get_bool("IsOffroad")
+
   try:
-    state = install_bundled(lambda: params.get_bool("IsOffroad"), progress)
+    state = install_bundled(offroad, progress)
   except Exception as e:
     print(f"\nfailed: {e}")
     return 1
