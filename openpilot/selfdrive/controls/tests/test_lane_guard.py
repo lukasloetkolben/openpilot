@@ -3,13 +3,13 @@ import numpy as np
 from openpilot.cereal import log
 from openpilot.common.test import OpenpilotTestCase
 from openpilot.selfdrive.controls.lib.lane_guard import CAR_HALF_WIDTH, CENTRE_HOLD, LANE_CHANGE_COOLDOWN, LINE_FADE_T, MARGIN, \
-                                                       LOOKAHEAD_T, MAX_LAT_ACCEL, MAX_LAT_JERK, ROOM_MIN, LaneGuard, \
-                                                       get_centre_hold, get_shift
+                                                       LOOKAHEAD_T, MAX_LAT_ACCEL, MAX_LAT_JERK, MIN_SPEED, ON_SPEED, ROOM_MIN, \
+                                                       LaneGuard, get_centre_hold, get_shift
 from openpilot.selfdrive.controls.lib.ldw import CAMERA_OFFSET
 from openpilot.selfdrive.modeld.constants import ModelConstants
 
 V_EGO = 20.0
-SLOW = 12.0  # m/s, below MIN_STRAIGHT_SPEED, lane lines are only guarded in curves
+SLOW = 12.0  # m/s, below MIN_SPEED, the guard is off
 CURVE = 1 / 500.  # 1/m
 LaneChangeState = log.LaneChangeState
 
@@ -71,13 +71,27 @@ class TestLaneGuard(OpenpilotTestCase):
     assert settle(LaneGuard(), make_model(car_y, lane_width=2.6, edge=3.0)) < 0.0
     assert settle(LaneGuard(), make_model(-car_y, lane_width=2.6, right_prob=0.3, edge=3.0), left_hand_traffic=True) == 0.0
 
-  def test_lines_unguarded_on_slow_straights(self):
-    # the model leaves the lane on purpose there, e.g. into a bike lane to make room for oncoming traffic
+  def test_off_in_town(self):
+    # the model leaves the lane on purpose there, e.g. into a bike lane to make room for oncoming traffic:
+    # no push below MIN_SPEED, not on straights, not in curves and not at a road edge
     car_y = 1.3 - CAR_HALF_WIDTH + 0.3
-    assert settle(LaneGuard(), make_model(car_y, lane_width=2.6, curve=0.0), v_ego=SLOW) == 0.0
-    assert settle(LaneGuard(), make_model(-car_y, lane_width=2.6, curve=0.0), v_ego=SLOW) == 0.0
-    assert settle(LaneGuard(), make_model(car_y, lane_width=2.6, curve=-CURVE), v_ego=SLOW) < 0.0
-    assert settle(LaneGuard(), make_model(-car_y, lane_width=2.6, curve=-CURVE), v_ego=SLOW) > 0.0
+    for curve in (0.0, -CURVE):
+      assert settle(LaneGuard(), make_model(car_y, lane_width=2.6, curve=curve), v_ego=SLOW) == 0.0
+      assert settle(LaneGuard(), make_model(-car_y, lane_width=2.6, curve=curve), v_ego=SLOW) == 0.0
+    over_edge = 1.3 + 0.1 - CAR_HALF_WIDTH + 0.05
+    assert settle(LaneGuard(), make_model(over_edge, lane_width=2.6, edge=0.1), v_ego=SLOW) == 0.0
+    assert settle(LaneGuard(), make_model(car_y, lane_width=2.6, curve=-CURVE)) < 0.0
+
+  def test_speed_hysteresis(self):
+    # on above ON_SPEED, then off again only below MIN_SPEED: cruising at 50 km/h does not switch it
+    guard = LaneGuard()
+    md = make_model(1.3 - CAR_HALF_WIDTH + 0.3, lane_width=2.6)
+    between = (MIN_SPEED + ON_SPEED) / 2
+    assert settle(guard, md, v_ego=between) == 0.0
+    assert settle(guard, md, v_ego=ON_SPEED + 0.5) < 0.0
+    assert settle(guard, md, v_ego=between) < 0.0
+    assert settle(guard, md, v_ego=MIN_SPEED - 0.5) == 0.0
+    assert settle(guard, md, v_ego=between) == 0.0
 
   def test_fast_straights_push_only_when_crossing(self):
     # no margin on straights, the car barely fits in narrow lanes with it
@@ -124,7 +138,9 @@ class TestLaneGuard(OpenpilotTestCase):
 
   def test_ignores_unsure_road_edge(self):
     car_y = 1.3 + 0.1 - CAR_HALF_WIDTH + 0.05
-    assert settle(LaneGuard(), make_model(car_y, lane_width=2.6, curve=0.0, edge=0.1, edge_std=1.5), v_ego=SLOW) == 0.0
+    for prob, pushed in ((0.3, False), (0.9, True)):  # without trusted lines nothing else pushes there
+      md = make_model(car_y, lane_width=2.6, curve=0.0, edge=0.1, edge_std=1.5, left_prob=prob, right_prob=prob)
+      assert (settle(LaneGuard(), md) < 0.0) == pushed
 
   def test_narrow_lane_centered(self):
     # both margins overlap, the pushes from both lines cancel when centered

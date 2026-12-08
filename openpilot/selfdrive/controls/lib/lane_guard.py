@@ -12,12 +12,15 @@ LaneChangeState = log.LaneChangeState
 # the push is the mean of what the plan needs from 0.75 to 2.5 s ahead, it starts with a soft knee instead of a corner, lines
 # fade in and out instead of switching, and the output is filtered and jerk limited. Replayed drives (2026-11-24) show the model
 # steers back against a push within about 1.5 s, so for 2 s after a push the plan may also not carry the car past the centre.
+# It only works out of town: in town the model leaves the lane on purpose, to pass parked cars or to make room in a bike lane
+# for oncoming traffic, and pushes there were steered against by the driver (2026-12-08).
 
 CAR_HALF_WIDTH = 1.921 / 2  # m, Model Y body without mirrors
 MARGIN = 0.15  # m, gap to keep between the body and a line or road edge
 LOOKAHEAD_T = np.array([0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5])  # s, plan points the push is averaged over
 KNEE = 0.03  # m, the push grows quadratically over the first 2 * KNEE of encroachment
-MIN_SPEED = 8.0  # m/s
+MIN_SPEED = 50 / 3.6  # m/s, off below this
+ON_SPEED = 55 / 3.6  # m/s, on above this, so it does not switch while cruising at 50 km/h
 ROOM_MIN = 0.1  # m, no push closer than this toward a line or road edge on the other side
 MIN_LINE_PROB = 0.7
 MIN_LINE_PROB_KEEP = 0.6  # once trusted, a line stays trusted down to this
@@ -37,8 +40,7 @@ RELEASE_TAU = 0.3  # s, and while it shrinks
 LINE_FADE_T = 0.25  # s, lines fade in and out over this, four times faster out for a lane change
 LANE_CHANGE_COOLDOWN = 1.0  # s, lines are unguarded this long after a lane change or the blinker, they are reassigned after a lane change
 CENTRE_HOLD = 2.0  # s, the plan may not cross the lane centre this long after a push, fading out over the last second
-MIN_CURVE = 1 / 1000.  # 1/m, lane lines are guarded in curves (radius under 1 km), where the model cuts them
-MIN_STRAIGHT_SPEED = 50 / 3.6  # m/s, and on straights above this, nobody passes parked cars or makes room in a bike lane this fast
+MIN_CURVE = 1 / 1000.  # 1/m, in curves (radius under 1 km), where the model cuts them, MARGIN is kept to the lane lines
 LANE_CURVE_T = 2.5  # s, how far ahead the lane curvature is measured
 SHARP_BEND_EXCESS = 1 / 200.  # 1/m, a plan curving this much tighter than the lines, the same way, follows a sharp bend
 SHARP_BEND_RATIO = 2.5  # and at least this many times tighter, so a cut of a gentle curve stays guarded
@@ -62,9 +64,8 @@ def get_curvature(v_ego, lines):
 
 
 def get_line_weight(v_ego, path_x, path_y, left, right, left_edge, right_edge, left_hand_traffic=False):
-  # how much the lane lines are guarded (0-1) and the margin kept to them.
-  # On straights the model leaves the lane on purpose, to pass parked cars or make room in a bike lane for oncoming traffic,
-  # so below MIN_STRAIGHT_SPEED lane lines are only guarded in curves. On straights above it only crossing them is pushed back.
+  # how much the lane lines are guarded (0-1) and the margin kept to them: MARGIN in curves, on straights only crossing
+  # them is pushed back.
   # Without the curb line (right, left in left-hand traffic), the other one is often only the imagined middle of the road and
   # is not guarded. A lone curb line with more road beyond it is the line of a bike lane or shoulder the model moves into to
   # make room, and is not guarded either. In sharp bends, mostly at night, the far end of the lines often runs too straight
@@ -80,9 +81,8 @@ def get_line_weight(v_ego, path_x, path_y, left, right, left_edge, right_edge, l
   sharp_bend = lane_curvature * plan_curvature > 0 and abs(plan_curvature) - abs(lane_curvature) > SHARP_BEND_EXCESS and \
                abs(plan_curvature) > SHARP_BEND_RATIO * abs(lane_curvature)
   curve = ramp(abs(lane_curvature), 0.7 * MIN_CURVE, MIN_CURVE)
-  fast = ramp(v_ego, MIN_STRAIGHT_SPEED - 1.0, MIN_STRAIGHT_SPEED)
   # on straight narrow lanes the body may come closer, the car barely fits with MARGIN
-  return (0.0 if sharp_bend else max(curve, fast)), MARGIN * curve
+  return (0.0 if sharp_bend else 1.0), MARGIN * curve
 
 
 def get_shift(path_x, path_y, left, right, left_edge, right_edge, room_left, room_right, centre, line_w, line_margin,
@@ -160,6 +160,7 @@ class LaneGuard:
     self.lane_width = DEFAULT_LANE_WIDTH
     self.push_side = 0.0
     self.push_timer = 0.0
+    self.fast = False
 
   def get_centre(self, model_v2):
     # lane centre: between both lines when they are seen at all, else half a lane width from the one trusted line
@@ -198,10 +199,12 @@ class LaneGuard:
       fade_out = 4 * fade if self.lane_change_timer > 0.0 else fade
       self.line_w[i] = float(np.clip(self.line_valid[i], self.line_w[i] - fade_out, self.line_w[i] + fade))
 
+    self.fast = v_ego > (MIN_SPEED if self.fast else ON_SPEED)
+
     target = 0.0
     has_plan = len(model_v2.position.x) == ModelConstants.IDX_N
     has_edges = len(road_edges) == 2 and len(model_v2.roadEdgeStds) == 2
-    if active and v_ego > MIN_SPEED and has_lines and has_plan and has_edges:
+    if active and self.fast and has_lines and has_plan and has_edges:
       path_x, path_y = np.asarray(model_v2.position.x), np.asarray(model_v2.position.y)
       lines = [(lane_lines[idx].x, lane_lines[idx].y) for idx in (1, 2)]
       edges = [(edge.x, edge.y) if std < MAX_EDGE_STD else None for edge, std in zip(road_edges, model_v2.roadEdgeStds, strict=True)]
