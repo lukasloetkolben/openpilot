@@ -1,8 +1,8 @@
 {
-  "name": "run15b",
-  "url": "https://github.com/lukasloetkolben/openpilot/releases/download/tuned-run15b/big_driving_tinygrad_run15b.pkl",
-  "sha256": "886eef46b6ff3789ce22b9d1196940c2d224a82f57dc6ee513371164a2ebce34",
-  "size": 764667504,
+  "name": "run17",
+  "url": "https://github.com/lukasloetkolben/openpilot/releases/download/tuned-run17/big_driving_tinygrad_run17.pkl",
+  "sha256": "d083deb51f7c7beaebf0812165b9bbfda469a6c0b2a230245f641183a7a5aa65",
+  "size": 764667503,
   "tinygrad": "9ae5c0bd3d41b172e156ad3298b7be17d9321afe",
   "wide_focal": 455.0
 }
