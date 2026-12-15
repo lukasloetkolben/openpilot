@@ -1,0 +1,7 @@
+{
+  "name": "nbs59",
+  "url": "https://github.com/lukasloetkolben/openpilot/releases/download/small-nbs59/small_driving_tinygrad_nbs59.pkl",
+  "sha256": "625a54274c4c451254bff62a57b768a74834463812306342847b95bdd8cea34e",
+  "size": 79749249,
+  "tinygrad": "9ae5c0bd3d41b172e156ad3298b7be17d9321afe"
+}

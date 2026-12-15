@@ -157,3 +157,40 @@ class TestTunedModelState:
     assert tm.small_pending()
     tm.SMALL_ONNX.unlink()  # rolled back
     assert not tm.small_wanted() and not tm.small_installed()
+
+  def test_bundled_small(self, tmp_path, monkeypatch):
+    import hashlib
+    import json
+    from openpilot.selfdrive.modeld import tuned_model as tm
+    monkeypatch.setattr(tm, "TUNED_DIR", tmp_path)
+    monkeypatch.setattr(tm, "SMALL_ONNX", tmp_path / "tuned_small.onnx")
+    monkeypatch.setattr(tm, "SMALL_SHA", tmp_path / "tuned_small.onnx.sha256")
+    monkeypatch.setattr(tm, "BUNDLED_SMALL", tmp_path / "tuned_small_model.json")
+    monkeypatch.setattr(tm, "_tinygrad_commit", lambda: "tg1")
+    src = tmp_path / "src.pkl"
+    src.write_bytes(b"compiled small" * 100)
+    m = {"name": "nbs59", "url": src.as_uri(), "sha256": hashlib.sha256(src.read_bytes()).hexdigest(), "size": src.stat().st_size, "tinygrad": "tg1"}
+
+    assert not tm.small_wanted() and tm.small_pkl() is None  # no manifest
+    tm.BUNDLED_SMALL.write_text(json.dumps(m | {"tinygrad": "other"}))
+    assert not tm.small_wanted()  # compiled for another tinygrad
+    tm.BUNDLED_SMALL.write_text(json.dumps(m))
+    assert tm.small_wanted() and tm.bundled_small_pending() and tm.small_pkl() is None and not tm.small_pending()
+
+    (tmp_path / "bundled_small_0000000000000000.pkl").write_bytes(b"old")
+    assert tm.install_bundled_small(metered_ok=True) == "installed"
+    assert tm.small_pkl() == tmp_path / f"bundled_small_{m['sha256'][:16]}.pkl" and not tm.bundled_small_pending()
+    assert not (tmp_path / "bundled_small_0000000000000000.pkl").exists()  # the branch's earlier model is gone
+
+    tm.BUNDLED_SMALL.write_text(json.dumps(m | {"sha256": "0" * 64}))
+    try:
+      tm.install_bundled_small(metered_ok=True)
+      raise AssertionError("a wrong checksum must fail")
+    except ValueError:
+      pass
+    assert tm.small_pkl() is None
+
+    tm.BUNDLED_SMALL.write_text(json.dumps(m))
+    tm.SMALL_ONNX.write_bytes(b"onnx")  # a dropped-in model wins
+    tm.SMALL_SHA.write_text("abc  tuned_small.onnx\n")
+    assert tm.small_pending() and not tm.bundled_small_pending() and tm.small_pkl() is None

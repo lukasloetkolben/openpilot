@@ -249,7 +249,8 @@ def main(demo=False):
   # a cable is a chestnut on its way, unless a USB host is on it
   # while the tuned model waits to be compiled, the compiler has the Chestnut and modeld runs the small model
   # a tuned small model dropped in turns the Chestnut off: it drives (the stock small one until it is compiled)
-  SMALL_TUNED = tuned_model.small_installed()
+  small_pkl = tuned_model.small_pkl()  # once: a download that finishes now is used from the next start
+  SMALL_TUNED = small_pkl is not None
   CHESTNUT = (chestnut_compiled() and not tuned_model.small_wanted() and not tuned_model.pending() and
               (chestnut_present() or (cable_connected() and not usb_host_connected())))
   if CHESTNUT:
@@ -312,7 +313,7 @@ def main(demo=False):
     else:
       params.put_bool("ChestnutActive", model is not None)
 
-  small_model = ModelState(cam_w, cam_h, False, tuned_model.SMALL_PKL if SMALL_TUNED else None) if model is None or CHESTNUT else None
+  small_model = ModelState(cam_w, cam_h, False, small_pkl) if model is None or CHESTNUT else None
   cloudlog.warning(f"tuned small model: {'on' if SMALL_TUNED and not CHESTNUT else 'off'}")
   if model is None:
     model = small_model
