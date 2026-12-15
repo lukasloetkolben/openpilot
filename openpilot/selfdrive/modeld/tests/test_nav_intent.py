@@ -137,3 +137,23 @@ class TestTunedModelState:
     assert tm.pending()
     info.write_text("old 11\n")  # a new tuned onnx was dropped in
     assert tm.pending()
+
+  def test_small_pending_and_installed(self, tmp_path, monkeypatch):
+    from openpilot.selfdrive.modeld import tuned_model as tm
+    pkl, info = tmp_path / "small.pkl", tmp_path / "small.pkl.info"
+    monkeypatch.setattr(tm, "SMALL_ONNX", tmp_path / "tuned_small.onnx")
+    monkeypatch.setattr(tm, "SMALL_SHA", tmp_path / "tuned_small.onnx.sha256")
+    monkeypatch.setattr(tm, "SMALL_PKL", pkl)
+    monkeypatch.setattr(tm, "SMALL_INFO", info)
+
+    assert not tm.small_wanted() and not tm.small_pending() and not tm.small_installed()
+    tm.SMALL_ONNX.write_bytes(b"onnx")
+    tm.SMALL_SHA.write_text("abc  tuned_small.onnx\n")
+    assert tm.small_wanted() and tm.small_pending()
+    pkl.write_bytes(b"x" * 10)
+    info.write_text("abc 10\n")
+    assert tm.small_installed() and not tm.small_pending()
+    info.write_text("old 10\n")  # a new small onnx was dropped in
+    assert tm.small_pending()
+    tm.SMALL_ONNX.unlink()  # rolled back
+    assert not tm.small_wanted() and not tm.small_installed()

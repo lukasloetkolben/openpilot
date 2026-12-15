@@ -153,8 +153,8 @@ def compile_copy(tensor: Tensor) -> Callable[[], Tensor]:
 class ModelState:
   prev_desire: np.ndarray  # for tracking the rising edge of the pulse
 
-  def __init__(self, cam_w: int, cam_h: int, chestnut: bool):
-    jits = load_oob(modeld_pkl_path(chestnut), chestnut)
+  def __init__(self, cam_w: int, cam_h: int, chestnut: bool, pkl_path=None):
+    jits = load_oob(pkl_path or modeld_pkl_path(chestnut), chestnut)
     self.model_device = jits['input_specs']['new_img'][2]
     self.input_shapes = {name: (shape, np.dtype(dtype)) for name, (shape, dtype, _) in jits['input_specs'].items()}
     self.state_pairs = {name: f'next_{name}' for name in self.input_shapes if f'next_{name}' in jits['metadata']['output_shapes']}
@@ -248,7 +248,10 @@ def main(demo=False):
 
   # a cable is a chestnut on its way, unless a USB host is on it
   # while the tuned model waits to be compiled, the compiler has the Chestnut and modeld runs the small model
-  CHESTNUT = chestnut_compiled() and not tuned_model.pending() and (chestnut_present() or (cable_connected() and not usb_host_connected()))
+  # a tuned small model dropped in turns the Chestnut off: it drives (the stock small one until it is compiled)
+  SMALL_TUNED = tuned_model.small_installed()
+  CHESTNUT = (chestnut_compiled() and not tuned_model.small_wanted() and not tuned_model.pending() and
+              (chestnut_present() or (cable_connected() and not usb_host_connected())))
   if CHESTNUT:
     from tinygrad.runtime.ops_amd import AMDDevice
     AMDDevice.wait_timeout_ms = 3000
@@ -309,7 +312,8 @@ def main(demo=False):
     else:
       params.put_bool("ChestnutActive", model is not None)
 
-  small_model = ModelState(cam_w, cam_h, False) if model is None or CHESTNUT else None
+  small_model = ModelState(cam_w, cam_h, False, tuned_model.SMALL_PKL if SMALL_TUNED else None) if model is None or CHESTNUT else None
+  cloudlog.warning(f"tuned small model: {'on' if SMALL_TUNED and not CHESTNUT else 'off'}")
   if model is None:
     model = small_model
   assert model is not None
@@ -353,8 +357,8 @@ def main(demo=False):
   prev_action = log.ModelDataV2.Action()
 
   DH = DesireHelper()
-  # only the fine-tuned big model was trained on turn intent; stock models never saw turnLeft/turnRight
-  NI = NavIntent() if CHESTNUT and tuned_model.installed() else None
+  # only the fine-tuned models were trained on turn intent; stock models never saw turnLeft/turnRight
+  NI = NavIntent() if (CHESTNUT and tuned_model.installed()) or (SMALL_TUNED and not CHESTNUT) else None
   cloudlog.warning(f"nav intent: {'on' if NI is not None else 'off'}")
   # a tuned big model may be trained on a wider wide crop (run4: 80 deg); stock and small models stay at 59 deg
   wide_fl = tuned_model.wide_focal() if CHESTNUT else sbigmodel_fl

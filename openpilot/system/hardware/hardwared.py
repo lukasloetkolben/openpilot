@@ -379,7 +379,7 @@ def hardware_thread(end_event, hw_queue) -> None:
     now = time.monotonic()
     tuned_compiling = params.get_bool("TunedModelCompiling")
     tuned_waiting = False
-    if onroad_conditions["ignition"] and started_ts is None and tuned_model.pending():
+    if onroad_conditions["ignition"] and started_ts is None and tuned_model.pending() and not tuned_model.small_wanted():
       ignition_ts = ignition_ts or now
       if chestnut_seen_ts is None and chestnut_present():
         chestnut_seen_ts = now
@@ -388,7 +388,7 @@ def hardware_thread(end_event, hw_queue) -> None:
     elif not onroad_conditions["ignition"]:
       ignition_ts = chestnut_seen_ts = None
     startup_conditions["tuned_model_ready"] = not (tuned_compiling or tuned_waiting)
-    tuned_text = ("Compiling the new driving model on the Chestnut (about 7 minutes). openpilot starts when it is done." if tuned_compiling else
+    tuned_text = ("Compiling the new driving model (a few minutes). openpilot starts when it is done." if tuned_compiling else
                   "New driving model: waiting for the Chestnut to compile it." if tuned_waiting else None)
     set_offroad_alert_if_changed("Offroad_TunedModelCompiling", tuned_text is not None and started_ts is None, tuned_text)
 
